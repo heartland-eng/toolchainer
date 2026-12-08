@@ -1,0 +1,143 @@
+# =============================================================================
+# ToolChainer system config — TapChanger (viesturz)
+# 3-tool toolchanger on Klipper with klipper-toolchanger (lift-bar dock)
+# Source: github.com/viesturz/tapchanger + examples/tool_paths.md
+# =============================================================================
+#
+# CLASS: Tool changer (whole tool swaps; lift-bar mechanism, no servos/wires)
+# PURGE: Prime tower only — no purge matrix (one extruder per tool).
+# WIPE:  None native — relies on slicer prime tower.
+# TEMP:  Rides on slicer Ooze Prevention; "change G-code offset = 0" during change.
+# =============================================================================
+
+version: 1
+
+metadata:
+  name: "TapChanger 3-tool (Klipper, lift-bar dock)"
+  description: "viesturz TapChanger with lift-bar dock mechanism"
+  firmware: klipper
+  author: "community config"
+  detect_hints:
+    macros: ["SELECT_TOOL", "LIFTBAR_MOVE", "LIFTBAR_PARK_TOP"]
+    tool_count: 3
+
+preamble: |
+  ; === ToolChainer preamble (TapChanger 3-tool) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+
+# -----------------------------------------------------------------------------
+# tools: lift-bar dock positions. X-spaced along the gantry.
+# TapChanger has no servos/wires on the shuttle — lift-bar mechanically engages.
+# `park` = absolute dock position (mm); `offsets` = nozzle offset vs tool 0.
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: extruder
+    park: { x: 200,  y: 250,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 1
+    name: T1
+    extruder: extruder1
+    park: { x: 200,  y: 290,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.04 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: extruder2
+    park: { x: 200,  y: 330,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.03 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: lift-bar dock geometry (mm and mm/min).
+# `safe_z` = Z lift before lateral travel; `safe_y` = Y clear of dock.
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 30            # Z lift before lateral travel
+  safe_y: 200           # Y clear of lift-bar dock
+  fast_speed: 10000     # travel speed (mm/min)
+  path_speed: 600       # speed during lift-bar engagement (mm/min)
+
+# -----------------------------------------------------------------------------
+# temperature: TapChanger relies on slicer Ooze Prevention for idle/preheat.
+# Parked tools cool to `idle`; pre_change preheats the incoming tool.
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 150             # standby temp for parked tools
+  cooldown: true        # emit M104 S${idle} for the docked tool
+  pre_change: |
+    M104 S${temp} T${extruder} ; preheat incoming tool ${name}
+  post_change: |
+    M109 S${temp} T${extruder} ; wait for incoming ${name} to reach temp
+
+# -----------------------------------------------------------------------------
+# purge: tool changer = prime tower only.
+# `default` = prime length in mm (M83 relative mode).
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length
+  default: 40            # default prime length (mm)
+  tower: { x: 180, y: 20 }
+
+# -----------------------------------------------------------------------------
+# wipe: none native — slicer prime tower handles ooze.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: false
+  direction: forward
+  length: 20
+  speed: 3000
+  repeats: 1
+
+# -----------------------------------------------------------------------------
+# tool_change: T<n> on Klipper maps to [gcode_macro Tn] → SELECT_TOOL.
+# LIFTBAR_MOVE / LIFTBAR_PARK_TOP are the dock/undock macros.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true
+    m6: false
+    comments: []
+
+  initial: select_only
+
+  sequence:
+    - phase: pre_park
+      lines: |
+        G1 Z${safe_z} F${fast_speed} ; lift to safe Z
+
+    - phase: dock
+      lines: |
+        G1 X${prev_x} Y${prev_y} F${fast_speed} ; travel to outgoing dock
+        LIFTBAR_PARK_TOP ; park outgoing tool ${prev_name}
+
+    - phase: pickup
+      lines: |
+        G1 X${tool_x} Y${tool_y} F${fast_speed} ; travel to incoming dock
+        LIFTBAR_MOVE ; pick up incoming tool ${name}
+
+    - phase: activate
+      lines: |
+        T${tool} ; select tool ${name}
+        SET_GCODE_OFFSET X=${offset_x} Y=${offset_y} Z=${offset_z} ; apply offsets
+
+    - phase: purge
+      lines: |
+        G1 E${purge} F600 ; prime ${purge} mm on tower
+
+    - phase: wipe
+      lines: |
+        G1 X${wipe_x} Y${wipe_y} F${fast_speed} ; move to tower point

@@ -39,6 +39,20 @@ toolchainer validate -c configs/stealthchanger.example.yaml
 
 # list bundled system configs
 toolchainer list
+
+# identify a live printer's tool-changer system (Klipper Moonraker / RRF HTTP)
+toolchainer detect --printer http://printer.local:7125
+
+# identify from a local config instead of a live printer
+toolchainer detect --config configs/stealthchanger.example.yaml
+
+# guided interactive calibration: measure park/offsets, check dock/undock, tune
+# purge and idle temp, then write a schema-valid config
+toolchainer calibrate --from stealthchanger
+
+# same, driven non-interactively from JSON (for scripting / CI)
+toolchainer calibrate --from stealthchanger --non-interactive < measurements.json \
+  --output my-printer.yaml
 ```
 
 Options for `post-process` (stable surface, see `--help`): `--config/-c` (required),
@@ -83,10 +97,13 @@ detector, regardless of which slicer produced them.
 
 ## Status & limitations
 
-- **`post-process`, `validate`, `list` are implemented.** `detect` (live-printer probing) and
-  `calibrate` (interactive routine) are contract stubs wired into the CLI; their full
-  implementation lands in a follow-up — `detect --printer` degrades to manual instructions (exit 5)
-  rather than guessing.
+- **All five commands — `post-process`, `validate`, `list`, `detect`, `calibrate` — are
+  implemented.** `detect` probes a live Klipper/Moonraker or RRF printer, scores the observed
+  macros / tool count / firmware against the bundled configs' `detect_hints`, and reports the best
+  match with a confidence level (or an actionable recommendation). When the printer is unreachable
+  it prints manual instructions and exits 5 rather than guessing. `calibrate` is an interactive
+  guided routine (with a `--non-interactive` JSON path) that always validates its output against the
+  schema before writing.
 - The declarative **default renderer is Klipper-first** (the acceptance target). Non-Klipper
   systems (RRF, Marlin) are best served by explicit `lines` in `tool_change.sequence`; the RRF
   fallback emits the documented command forms but note **RRF tools are 1-based by default** —
