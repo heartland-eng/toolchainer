@@ -1,0 +1,184 @@
+# =============================================================================
+# ToolChainer system config — CxChanger (cx330-TXY)
+# 4-tool hotend changer on Klipper with pure macros (no plugin required)
+# Source: github.com/cx330-TXY/CxChanger (toolchange.cfg, EN-translation/)
+# =============================================================================
+#
+# CLASS: Hotend changer (swaps hotend only; shared extruder via swing arm).
+#   XY-only motion — underactuated; dock mechanically opens the swing arm.
+# PURGE: Micro-prime (swap_prime_len, default 0 — user tunes up).
+#   Docks plug the parked nozzle with a silicone pad — no wipe tower needed.
+# WIPE:  None — silicone plugs + dock fans handle ooze prevention.
+# TEMP:  Docks preheat the next hotend; M109 overridden (rename_existing: M99109)
+#   to heat "the tool actually mounted" + TEMPERATURE_WAIT.
+#
+# DOCK GEOMETRY: Docks are 30 mm apart; swing-arm opens via X-shift (-3 mm).
+#   variable_dock_shift_x=-3, variable_dock_dodge_y=14, variable_dock_safe_y=30.
+# =============================================================================
+
+version: 1
+
+metadata:
+  name: "CxChanger 4-tool (Klipper, hotend changer, pure macros)"
+  description: "cx330 CxChanger with silicone-plug docks and swing-arm extruder"
+  firmware: klipper
+  author: "community config"
+  detect_hints:
+    macros: ["change_tool", "UNTOOL", "_release_tool", "_pickup_tool"]
+    tool_count: 4
+
+preamble: |
+  ; === ToolChainer preamble (CxChanger 4-tool) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+  ; CxChanger: M109 overridden (rename_existing: M99109) to heat mounted tool only.
+  ; OrcaSlicer Ooze Prevention: softening offset -180, preheat 35 s.
+
+# -----------------------------------------------------------------------------
+# tools: CxChanger dock slots. Docks are 30 mm apart in X.
+# `park` = dock position (mm) where the hotend seats.
+# `offsets` = nozzle offset vs tool 0 (mm), applied via SET_GCODE_OFFSET.
+# `extruder` = Klipper heater object ([extruder], [extruder1], …).
+# Docks have silicone plugs that seal the parked nozzle — no wipe needed.
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: extruder
+    park: { x: 30,   y: 280,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 1
+    name: T1
+    extruder: extruder1
+    park: { x: 60,   y: 280,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.04 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: extruder2
+    park: { x: 90,   y: 280,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.02 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 3
+    name: T3
+    extruder: extruder3
+    park: { x: 120,  y: 280,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.03 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: CxChanger dock geometry (mm and mm/min).
+# `safe_z` = variable_z_hop (0.4 mm — very small, XY-only dock).
+# `fast_speed` = variable_feed_fast (24000 mm/min).
+# `path_speed` = variable_feed_slow (5000 mm/min) within dock.
+# variable_dock_shift_x = -3 mm (swing-arm X-shift to open lever).
+# variable_dock_dodge_y = 14 mm (Y dodge to clear dock lip).
+# variable_dock_safe_y = 30 mm (Y safe position).
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 0.4           # variable_z_hop — small Z hop (XY-only dock)
+  safe_y: 30             # variable_dock_safe_y — Y safe position
+  fast_speed: 24000      # variable_feed_fast (mm/min)
+  path_speed: 5000       # variable_feed_slow (mm/min)
+
+# -----------------------------------------------------------------------------
+# temperature: CxChanger docks preheat the next hotend before pickup.
+# M109 overridden (rename_existing: M99109) so only the mounted tool heats.
+# `idle` = standby for parked hotends (silicone plug + dock fans).
+# `cooldown: true` = M104 S${idle} for the docked hotend.
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 140             # standby for parked hotends (silicone-plug sealed)
+  cooldown: true        # emit M104 S${idle} for docked hotend
+  pre_change: |
+    M104 S${temp} T${extruder} ; preheat next hotend ${name} (dock preheat)
+  post_change: |
+    M109 S${temp} T${extruder} ; wait for ${name} to reach ${temp}C (mounted only)
+
+# -----------------------------------------------------------------------------
+# purge: CxChanger micro-prime (swap_prime_len, default 0 — user tunes).
+# Silicone plugs seal the parked nozzle, so no wipe tower is strictly needed.
+# `default: 0` — increase to 3–5 mm if you see under-extrusion after change.
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length         # mm of filament pushed (G1 E${purge})
+  default: 0             # swap_prime_len — micro-prime (tune up if needed)
+  tower: { x: 250, y: 20 }
+
+# -----------------------------------------------------------------------------
+# wipe: CxChanger has no wipe — silicone plugs + dock fans handle ooze.
+# Enable if you add a wipe tower in the slicer.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: false         # no wipe — silicone plugs seal parked nozzles
+  direction: forward
+  length: 15
+  speed: 5000
+  repeats: 1
+
+# -----------------------------------------------------------------------------
+# tool_change: CxChanger uses `change_tool T=<n>` (and `UNTOOL` = T=-1).
+# The macro sequence (from toolchange.cfg):
+#   save state → Z hop → clear SET_GCODE_OFFSET → _release_tool (retract →
+#   X-shift open swing arm → Y-pull → X back → safe exit) → TEMPERATURE_WAIT
+#   on next heater → _pickup_tool (reverse + swap_prime_len prime) → restore
+#   state/accel → apply offsets → M400+G4 P100 → _VERIFY_TOOL_AND_ENABLE_SENSOR.
+# T<n> on Klipper maps to [gcode_macro Tn] which calls change_tool T=<n>.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true         # T<n> → [gcode_macro Tn] → change_tool T=<n>
+    m6: false
+    comments: []
+
+  initial: select_only
+
+  sequence:
+    # Small Z hop before XY dock travel (XY-only mechanism).
+    - phase: pre_park
+      lines: |
+        G1 Z${safe_z} F${fast_speed} ; Z hop (${safe_z} mm)
+
+    # Release outgoing hotend: swing-arm X-shift + Y-pull to disengage.
+    - phase: dock
+      lines: |
+        G1 X${prev_x} Y${prev_y} F${fast_speed} ; travel to outgoing dock
+        UNTOOL ; release outgoing hotend ${prev_name} (swing-arm disengage)
+
+    # Pick up incoming hotend: reverse swing-arm dance + micro-prime.
+    - phase: pickup
+      lines: |
+        G1 X${tool_x} Y${tool_y} F${path_speed} ; travel to incoming dock
+        change_tool T=${tool} ; pick up + micro-prime incoming ${name}
+
+    # Activate: select tool + apply nozzle offsets + verify filament sensor.
+    - phase: activate
+      lines: |
+        T${tool} ; select tool ${name}
+        SET_GCODE_OFFSET X=${offset_x} Y=${offset_y} Z=${offset_z} ; apply offsets
+        M400 ; wait for move buffer
+        G4 P100 ; brief settle
+
+    # Micro-prime (0 mm by default — increase swap_prime_len if needed).
+    - phase: purge
+      lines: |
+        G1 E${purge} F600 ; micro-prime ${purge} mm (silicone-plug dock)
+
+    # No wipe — silicone plugs + dock fans handle ooze prevention.
+    - phase: wipe
+      lines: |
+        ; no wipe — silicone plugs seal parked nozzles + dock fans cool

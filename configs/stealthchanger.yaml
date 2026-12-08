@@ -1,0 +1,192 @@
+# =============================================================================
+# ToolChainer system config — StealthChanger (DraftShift)
+# 4-tool toolchanger on Klipper with klipper-toolchanger-easy (ModularDock)
+# Source: github.com/DraftShift/StealthChanger + stealthchanger.com docs
+# =============================================================================
+#
+# CLASS: Tool changer (whole tool swaps: hotend + extruder + fan + board)
+#   One extruder per tool — no purge matrix; prime tower only.
+# PURGE: Prime tower only (re-pressurize + catch ooze at reheat).
+# WIPE:  None native — relies on slicer prime tower + optional TB brush.
+# TEMP:  Idle temp below extrusion min for parked tools; slicer Ooze Prevention
+#   preheats the next tool during the mechanical change.
+# =============================================================================
+
+version: 1
+
+# -----------------------------------------------------------------------------
+# metadata: identity + detection hints for `toolchainer detect`/`calibrate`.
+# `firmware` drives macro-call syntax and temperature command rendering.
+# -----------------------------------------------------------------------------
+metadata:
+  name: "StealthChanger 4-tool (Klipper, ModularDock)"
+  description: "Voron toolchanger with klipper-toolchanger-easy + Modular Dock"
+  firmware: klipper             # klipper | rrf | reprap | marlin
+  author: "community config"
+  # Macros the detect command matches against a live printer config.
+  detect_hints:
+    macros: ["SELECT_TOOL", "TC_DOCK", "TC_UNDOCK", "TOOL_ACTIVATE"]
+    tool_count: 4
+
+# -----------------------------------------------------------------------------
+# preamble: injected once after the slicer start G-code. ${...} tokens expand.
+# -----------------------------------------------------------------------------
+preamble: |
+  ; === ToolChainer preamble (StealthChanger 4-tool) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+
+# -----------------------------------------------------------------------------
+# tools: physical dock slots. `index` is 0-based and matches T-codes (T0..T3).
+# `park` = absolute dock position (mm) where the tool mounts into the dock.
+# `offsets` = nozzle offset relative to tool 0 (mm); emitted as G-code offset
+#   so all tools share one printed coordinate space.
+# StealthChanger tools are Y-spaced 40 mm apart on the ModularDock.
+# `extruder` = Klipper heater object name ([extruder], [extruder1], …).
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: extruder
+    park: { x: 0,   y: 0,    z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75     # mm; for purge method:volume conversion
+
+  - index: 1
+    name: T1
+    extruder: extruder1
+    park: { x: 0,   y: 40,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.05 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: extruder2
+    park: { x: 0,   y: 80,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.02 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 3
+    name: T3
+    extruder: extruder3
+    park: { x: 0,   y: 120,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.03 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: declarative dock geometry (mm and mm/min).
+# Maps to StealthChanger's params_safe_y, params_fast_speed, params_path_speed.
+# params_close_y (30) is the Y approach before the rounded-path dropoff.
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 50            # Z lift clear of docked tools before lateral travel
+  safe_y: 120           # Y position clear of the backs of parked tools
+  fast_speed: 10000     # travel speed outside the dock (mm/min)
+  path_speed: 900      # speed during pickup/dropoff within the dock (mm/min)
+
+# -----------------------------------------------------------------------------
+# temperature: parked-tool standby and pre/post-change management.
+# StealthChanger uses OrcaSlicer Ooze Prevention for idle/preheat.
+# `idle` = standby temp for parked tools (reduces ooze while docked).
+# `cooldown: true` = emit M104 S${idle} for the tool just docked.
+# `pre_change` = injected BEFORE the outgoing tool is docked (preheat incoming).
+# `post_change` = injected AFTER the incoming tool is picked up (wait for temp).
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 150
+  cooldown: true
+  pre_change: |
+    M104 S${temp} T${extruder} ; preheat incoming tool ${name}
+    M400 ; wait for move buffer
+  post_change: |
+    M109 S${temp} T${extruder} ; wait for incoming ${name} to reach ${temp}C
+
+# -----------------------------------------------------------------------------
+# purge: tool changer = prime tower only, no purge matrix.
+# `method: length` pushes G1 E${purge} directly (M83 relative mode).
+# `default` = prime length in mm when no per-pair override matches.
+# Per-pair overrides: `from`/`to` are 0-based tool indices; first match wins.
+# `from: "*"` matches any source tool (not used here).
+# `tower` = prime/wipe tower position (mm) — feeds ${wipe_x}/${wipe_y}.
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length         # length (mm) | volume (mm³)
+  default: 40            # default prime length (mm)
+  pairs:
+    - { from: 0, to: 2, amount: 60 }    # more prime for dark→light transitions
+    - { from: 2, to: 0, amount: 60 }    # symmetric reverse transition
+  tower: { x: 250, y: 20 }
+
+# -----------------------------------------------------------------------------
+# wipe: StealthChanger has no native wipe — relies on slicer prime tower.
+# Enable brush_x if a dock-mounted nozzle brush is installed.
+# `direction` shorthand: forward | backward | brush_x | brush_y | brush_both.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: false        # no native wipe; set true + brush_x if brush installed
+  direction: brush_x
+  length: 20            # mm per wipe pass
+  speed: 3000          # mm/min
+  repeats: 1           # number of passes
+
+# -----------------------------------------------------------------------------
+# tool_change: detection + injection rules.
+# `t_code: true` = detect standalone T<n> lines (Klipper T0..T3 macros).
+# `m6: false` = not used on Klipper.
+# `initial: select_only` = first T-code selects only (no dock/undock).
+# `sequence` = ordered phases injected at every tool change. Omit to use
+#   engine defaults (renders from motion/purge/wipe/park blocks). Providing
+#   `sequence` takes full control of emitted G-code.
+# Tokens: ${prev_*} = outgoing (parked) tool, ${tool_*} = incoming tool.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true
+    m6: false
+    comments: []       # no custom comment markers
+
+  initial: select_only
+
+  sequence:
+    # Park / move to safe Z before docking the outgoing tool.
+    - phase: pre_park
+      lines: |
+        G1 Z${safe_z} F600 ; lift to safe Z
+
+    # Dock the outgoing tool at its park position.
+    - phase: dock
+      lines: |
+        G1 X${prev_x} Y${prev_y} F${fast_speed} ; travel to outgoing dock
+        TC_DOCK TOOL=${prev_tool} ; dock outgoing tool ${prev_name}
+
+    # Pick up the incoming tool from its dock slot.
+    - phase: pickup
+      lines: |
+        G1 X${tool_x} Y${tool_y} F${fast_speed} ; travel to incoming dock
+        TC_UNDOCK TOOL=${tool} ; pick up incoming tool ${name}
+
+    # Activate: select tool + apply nozzle offsets.
+    - phase: activate
+      lines: |
+        T${tool} ; select tool ${name}
+        SET_GCODE_OFFSET X=${offset_x} Y=${offset_y} Z=${offset_z} ; apply offsets
+
+    # Purge to prime the nozzle / tower.
+    - phase: purge
+      lines: |
+        G1 E${purge} F600 ; prime ${purge} mm on tower
+
+    # Wipe to break the ooze string (disabled by default — see wipe.enabled).
+    - phase: wipe
+      lines: |
+        G1 X${wipe_x} Y${wipe_y} F${fast_speed} ; move to wipe/tower point

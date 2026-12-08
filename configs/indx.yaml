@@ -1,0 +1,178 @@
+# =============================================================================
+# ToolChainer system config — INDX (Bondtech)
+# 4-tool induction toolchanger on RepRapFirmware (Duet)
+# Source: github.com/BondtechAB/INDX (macros/RRF/*.g, macros/*.cfg)
+# =============================================================================
+#
+# CLASS: Tool changer (induction smart head stays on gantry; passive steel tools
+#   with no wires/heater/thermistor — head inductively heats the picked-up tool).
+# PURGE: Near-zero — small prime after reheat to rebuild melt-zone pressure.
+# WIPE:  None — tools cool passively in dock; part-cooling fans on tools.
+# TEMP:  M568 controls the shared induction head; ~4–10 s heat time.
+#
+# RRF TOOL NUMBERING (DESIGN §9.2):
+#   RRF tools are 1-based by default (T1, T2, …). The schema mandates 0-based
+#   indices. The RRF dialect engine offsets T-codes by +1 at render time.
+#   `index` fields below are 0-based; `T${tool}` in templates renders as T1..T4.
+#   If your M563 definitions use 0-based tool numbers, disable the offset in
+#   the engine or adjust `extruder` values accordingly.
+# =============================================================================
+
+version: 1
+
+metadata:
+  name: "INDX 4-tool (RRF, Bondtech induction)"
+  description: "Bondtech INDX induction smart head + passive steel tools on RRF"
+  firmware: rrf
+  author: "community config"
+  detect_hints:
+    macros: ["INDX_TC_FREE", "INDX_TC_PRE", "INDX_TC_POST", "CHANGE_TOOL"]
+    tool_count: 4
+
+preamble: |
+  ; === ToolChainer preamble (INDX 4-tool RRF) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+
+# -----------------------------------------------------------------------------
+# tools: INDX dock slots. One induction head shared — all tools use the same
+# heater (M568 P<n> references the head). `extruder` = RRF tool number (used
+# in M568/M116 calls). 0-based per schema; engine offsets to 1-based for T-codes.
+# `park` = dock position (mm); `offsets` = nozzle offset vs tool 0 (G10 P<n>).
+# INDX tools are X-spaced along the dock; peel distance handled by RRF macros.
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: "0"          # RRF tool number for M568/M116 calls
+    park: { x: 20,   y: 0,    z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 300          # induction head max (°C)
+    filament_diameter: 1.75
+
+  - index: 1
+    name: T1
+    extruder: "1"
+    park: { x: 60,   y: 0,    z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.03 }
+    min_temp: 0
+    max_temp: 300
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: "2"
+    park: { x: 100,  y: 0,    z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.02 }
+    min_temp: 0
+    max_temp: 300
+    filament_diameter: 1.75
+
+  - index: 3
+    name: T3
+    extruder: "3"
+    park: { x: 140,  y: 0,    z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.01 }
+    min_temp: 0
+    max_temp: 300
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: INDX dock geometry (mm and mm/min).
+# `safe_z` = INDX_z_hop (1 mm); `fast_speed` = INDX_TC_SPEED (24000 mm/min).
+# `path_speed` = slower approach within dock for load-cell seat verification.
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 1             # INDX_z_hop — small Z lift before dock travel
+  safe_y: 150            # Y clear of all dock positions
+  fast_speed: 24000      # INDX_TC_SPEED (mm/min)
+  path_speed: 6000       # speed within dock for load-cell seat check
+
+# -----------------------------------------------------------------------------
+# temperature: induction head — no idle standby (tools are passive steel).
+# The induction head heats the picked-up tool in ~4–10 s.
+# `pre_change` is handled by the RRF tpre macro (TEMP= parameter on T<n>).
+# `post_change` waits for the induction head to reach target.
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 0               # no standby — passive steel tools cool passively
+  cooldown: false        # no heater on docked tools to cool
+  pre_change: |
+    ; INDX induction preheat handled by tpre macro (TEMP= parameter)
+  post_change: |
+    M116 P${extruder} ; wait for induction head to reach target temp
+
+# -----------------------------------------------------------------------------
+# purge: INDX = near-zero purge. Small prime after reheat to rebuild melt-zone
+# pressure (induction tools cool to ambient in dock; reheat takes ~4–10 s).
+# `default` = 5 mm is a conservative starting point; tune down for faster primes.
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length         # mm of filament pushed (G1 E${purge})
+  default: 5             # small prime after reheat (mm)
+  tower: { x: 250, y: 20 }
+
+# -----------------------------------------------------------------------------
+# wipe: INDX has no wipe — tools cool passively in dock; part-cooling fans
+# prevent ooze. No brush or wipe path needed.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: false
+  direction: forward
+  length: 10
+  speed: 3000
+  repeats: 1
+
+# -----------------------------------------------------------------------------
+# tool_change: RRF native T<n> triggers the tfree/tpre/tpost triad.
+# INDX RRF macros (from macros/RRF/):
+#   tfree<n>.g → M98 P"INDX_TC_FREE.g" T<n>  (M568 off, G53 dock move, load-cell verify)
+#   tpre<n>.g  → M98 P"INDX_TC_PRE.g"  T<n>  (move to incoming dock, load-cell clamp)
+#   tpost<n>.g → M98 P"INDX_TC_POST.g" T<n>  (clamp, apply G10 offsets, heat)
+# G10 P<n> X Y Z offsets applied automatically by RRF on T<n>.
+# G53 = machine-coordinate moves; M564 S0/S1 = disable/restore limits at dock.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true         # RRF native T<n> (engine offsets to 1-based)
+    m6: true             # RRF M6 tool-change command
+    comments: []
+
+  initial: select_only
+
+  sequence:
+    # Lift to safe Z before dock travel (G53 = machine coordinates).
+    - phase: pre_park
+      lines: |
+        G53 G1 Z${safe_z} F${fast_speed} ; lift to safe Z (machine coords)
+
+    # Dock the outgoing tool: RRF tfree handles M568 off + G53 dock move +
+    # load-cell seat verification. M564 S0 disables limits during dock motion.
+    - phase: dock
+      lines: |
+        ; tfree${prev_tool} auto-triggered by RRF T${tool}
+        ; (M568 off, G53 dock move, load-cell clamp verify, M564 S1)
+
+    # Pick up the incoming tool: RRF T<n> triggers tpre (dock approach +
+    # load-cell clamp) + tpost (clamp, G10 offsets, induction heat).
+    - phase: pickup
+      lines: |
+        T${tool} ; RRF native select — triggers tfree/tpre/tpost triad
+
+    # Activate: G10 P<n> offsets applied automatically by RRF on T<n>.
+    - phase: activate
+      lines: |
+        ; G10 P${tool} offsets applied automatically by RRF on T${tool}
+
+    # Small prime to rebuild melt-zone pressure after induction reheat.
+    - phase: purge
+      lines: |
+        G1 E${purge} F600 ; prime ${purge} mm (rebuild melt-zone pressure)
+
+    # No wipe — INDX tools cool passively; fans handle ooze prevention.
+    - phase: wipe
+      lines: |
+        ; no wipe — passive cooling + part-cooling fans
