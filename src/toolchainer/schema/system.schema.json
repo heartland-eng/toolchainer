@@ -1,0 +1,191 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://toolchainer.dev/schema/system.schema.json",
+  "title": "ToolChainer system config",
+  "description": "ToolChainer v1 toolchanger system definition: tool slots, docking motion, purge/wipe, temperature management, and tool-change injection rules.",
+  "type": "object",
+  "required": ["version", "metadata", "tools", "tool_change"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version. Only 1 is currently defined."
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["name", "firmware"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "firmware": {
+          "type": "string",
+          "enum": ["klipper", "rrf", "reprap", "marlin"]
+        },
+        "author": { "type": "string" },
+        "detect_hints": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "macros": { "type": "array", "items": { "type": "string" } },
+            "tool_count": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "preamble": {
+      "type": "string",
+      "description": "Multi-line template injected once after the slicer start G-code."
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["index", "park", "offsets"],
+        "additionalProperties": true,
+        "properties": {
+          "index": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" },
+          "extruder": { "type": "string" },
+          "park": {
+            "type": "object",
+            "required": ["x", "y", "z"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "z": { "type": "number" }
+            }
+          },
+          "offsets": {
+            "type": "object",
+            "required": ["x", "y", "z"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "z": { "type": "number" }
+            }
+          },
+          "min_temp": { "type": "number" },
+          "max_temp": { "type": "number" },
+          "filament_diameter": {
+            "type": "number",
+            "default": 1.75,
+            "description": "mm, used to convert purge volume to length."
+          }
+        }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "properties": {
+        "safe_z": { "type": "number" },
+        "safe_y": { "type": "number" },
+        "fast_speed": { "type": "number" },
+        "path_speed": { "type": "number" }
+      }
+    },
+    "temperature": {
+      "type": "object",
+      "properties": {
+        "idle": { "type": "number" },
+        "cooldown": { "type": "boolean", "default": false },
+        "pre_change": { "type": "string" },
+        "post_change": { "type": "string" }
+      }
+    },
+    "purge": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "method": { "enum": ["length", "volume"], "default": "length" },
+        "default": { "type": "number", "minimum": 0 },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["to", "amount"],
+            "properties": {
+              "from": {
+                "oneOf": [
+                  { "type": "integer", "minimum": 0 },
+                  { "type": "string", "const": "*" }
+                ]
+              },
+              "to": { "type": "integer", "minimum": 0 },
+              "amount": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "tower": {
+          "type": "object",
+          "required": ["x", "y"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" }
+          }
+        }
+      }
+    },
+    "wipe": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "direction": {
+          "enum": ["forward", "backward", "brush_x", "brush_y", "brush_both"]
+        },
+        "length": { "type": "number" },
+        "speed": { "type": "number" },
+        "repeats": { "type": "integer", "minimum": 1, "default": 1 }
+      }
+    },
+    "tool_change": {
+      "type": "object",
+      "required": ["detect"],
+      "properties": {
+        "detect": {
+          "type": "object",
+          "required": ["t_code", "m6"],
+          "properties": {
+            "t_code": { "type": "boolean", "default": true },
+            "m6": { "type": "boolean", "default": false },
+            "comments": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "initial": {
+          "enum": ["select_only", "none"],
+          "default": "select_only"
+        },
+        "sequence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["phase", "lines"],
+            "properties": {
+              "phase": {
+                "type": "string",
+                "enum": ["pre_park", "dock", "pickup", "activate", "purge", "wipe", "pre_change", "post_change"]
+              },
+              "lines": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": {
+            "enum": ["detector", "renderer", "sequence_step", "dialect"]
+          },
+          "phase": { "type": "string" }
+        }
+      }
+    }
+  }
+}
