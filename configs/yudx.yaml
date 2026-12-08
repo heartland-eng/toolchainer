@@ -1,0 +1,194 @@
+# =============================================================================
+# ToolChainer system config — YUDX (dumplinglab)
+# 4-tool toolchanger on RepRapFirmware (Duet) — ~1 s change, near-zero waste
+# Source: github.com/dumplinglab/YUDX-tool-changer (Gcode/RepRapFirmware/)
+# =============================================================================
+#
+# CLASS: Tool changer (INDX-inspired one-way-bearing dock + shared spring/gear
+#   "dynamic extruder"; Bambu hotends that preheat while parked).
+# PURGE: 8 mm dock prime + 8 mm retract on the same dock line — no wipe tower.
+# WIPE:  None — reliable in-place prime/retract handles ooze.
+# TEMP:  Per-tool heater/thermistor; docks preheat parked hotends; G10 S/R temps.
+#
+# RRF TOOL NUMBERING (DESIGN §9.2):
+#   RRF tools are 1-based by default (T1, T2, …). The schema mandates 0-based
+#   indices. The RRF dialect engine offsets T-codes by +1 at render time.
+#   `index` fields below are 0-based; `T${tool}` renders as T1..T4 by the engine.
+#   G10 P<n> offsets are also offset by +1 in the RRF dialect.
+# =============================================================================
+#
+# YUDX RRF macro reference (from Gcode/RepRapFirmware/):
+#   tfree<n>.g:  M98 P"disoffest" (clear offsets), G1 Y20 F18000, G1 X40,
+#                G1 Y-9 E-4 F12000, G1 Y-13 E-3 F5000, G1 Y30, G10 R205 (standby)
+#   tpost<n>.g:  G10 S200 (active temp), G1 Y30, G1 X40, M109 S180 (wait),
+#                G10 S220, G1 Y0 E8 F18000 (prime 8 mm), G1 Y-11 E-8 (retract),
+#                G1 Y-13 F3000, G1 Y20 E7 F10000, M98 P"offest" (apply offsets)
+#   offest.g:    G10 P0..P7 X Y Z — per-tool offsets (calibrator fills in)
+#   disoffest.g: clears G10 offsets before dock
+# =============================================================================
+
+version: 1
+
+metadata:
+  name: "YUDX 4-tool (RRF, dumplinglab, one-way-bearing dock)"
+  description: "YUDX tool changer with dynamic extruder + dock prime/retract"
+  firmware: rrf
+  author: "community config"
+  detect_hints:
+    macros: ["disoffest", "offest", "tfree", "tpost"]
+    tool_count: 4
+
+preamble: |
+  ; === ToolChainer preamble (YUDX 4-tool RRF) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+
+# -----------------------------------------------------------------------------
+# tools: YUDX dock slots. `park` = dock position (mm) where the tool seats.
+# `offsets` = nozzle offset vs tool 0 (mm); applied by G10 P<n> (RRF native).
+# `extruder` = RRF tool/heater number for M568/G10 S/R calls.
+# YUDX tools dock along Y; the one-way bearing + spring gear handle filament.
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: "0"
+    park: { x: 40,   y: 20,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 1
+    name: T1
+    extruder: "1"
+    park: { x: 80,   y: 20,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.03 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: "2"
+    park: { x: 120,  y: 20,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.02 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 3
+    name: T3
+    extruder: "3"
+    park: { x: 160,  y: 20,   z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.01 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: YUDX dock geometry (mm and mm/min).
+# YUDX does ~1 s changes; fast Y moves + small X offsets per tool.
+# `safe_z` = Z hop before lateral travel; `safe_y` = Y clear of dock.
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 5             # Z lift before lateral travel
+  safe_y: 100            # Y clear of dock positions
+  fast_speed: 18000      # fast travel speed (mm/min) — YUDX uses G1 F18000
+  path_speed: 10000      # speed within dock (mm/min) — prime/retract speed
+
+# -----------------------------------------------------------------------------
+# temperature: YUDX has per-tool heaters; docks preheat parked hotends.
+# G10 S<active> / G10 R<standby> set temps in RRF (applied by tpost/tfree).
+# `idle` = standby temp (G10 R value); `cooldown: true` = G10 R${idle} for docked.
+# `pre_change` preheats the incoming tool so it reaches temp during the ~1 s change.
+# `post_change` waits for the incoming heater (M109 in tpost handles this).
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 205             # G10 R standby temp for parked hotends (°C)
+  cooldown: true         # G10 R${idle} applied by tfree on dock
+  pre_change: |
+    ; tpre preheats incoming tool (G10 S${temp} in tpost macro)
+    G10 P${extruder} R${idle} ; set standby for incoming before pickup
+  post_change: |
+    ; tpost applies G10 S${temp} (active) + M109 S${temp} (wait) automatically
+    M116 P${extruder} ; wait for incoming ${name} to reach ${temp}C
+
+# -----------------------------------------------------------------------------
+# purge: YUDX uses an 8 mm dock prime + 8 mm retract on the same dock line.
+# This is in the RRF tpost<n>.g macro (G1 Y0 E8 F18000 then G1 Y-11 E-8).
+# `default: 8` matches the tpost prime; `tower` not needed (in-place prime).
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length         # mm of filament pushed (G1 E${purge})
+  default: 8             # 8 mm dock prime (in tpost macro: G1 Y0 E8 F18000)
+  tower: { x: 0, y: 0 }   # no tower — in-place prime/retract on dock line
+
+# -----------------------------------------------------------------------------
+# wipe: YUDX has no wipe — the 8 mm prime + 8 mm retract on the dock line
+# handles ooze. No brush or wipe tower needed.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: false         # no wipe — in-place prime/retract handles ooze
+  direction: forward
+  length: 10
+  speed: 10000
+  repeats: 1
+
+# -----------------------------------------------------------------------------
+# tool_change: RRF native T<n> triggers tfree/tpre/tpost triad.
+# YUDX RRF macros (from Gcode/RepRapFirmware/):
+#   tfree<n>.g:  M98 P"disoffest" (clear offsets), G1 Y20, G1 X40, G1 Y-9 E-4,
+#                G1 Y-13 E-3, G1 Y30, G10 R205 (standby temp for parked)
+#   tpost<n>.g:  G10 S200 (active), G1 Y30, G1 X40, M109 S180 (wait),
+#                G10 S220, G1 Y0 E8 (prime), G1 Y-11 E-8 (retract),
+#                G1 Y-13, G1 Y20 E7, M98 P"offest" (apply G10 P<n> offsets)
+# G10 P<n> X Y Z offsets applied automatically by RRF on T<n>.
+# The prime (8 mm) + retract (8 mm) happen in-place on the dock line — no tower.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true         # RRF native T<n> (engine offsets to 1-based)
+    m6: true             # RRF M6 tool-change command
+    comments: []
+
+  initial: select_only
+
+  sequence:
+    # Lift to safe Z before dock travel.
+    - phase: pre_park
+      lines: |
+        G53 G1 Z${safe_z} F${fast_speed} ; lift to safe Z (machine coords)
+
+    # Dock outgoing tool: tfree clears offsets, retracts, moves to dock,
+    # applies G10 R${idle} standby temp.
+    - phase: dock
+      lines: |
+        ; tfree${prev_tool} auto-triggered by RRF T${tool}
+        ; (M98 P"disoffest", G1 Y20, G1 X40, retract, G1 Y30, G10 R${idle})
+
+    # Pick up incoming tool: T<n> triggers tpre + tpost.
+    # tpost: G10 S (active temp), M109 (wait), 8 mm prime + 8 mm retract,
+    # then M98 P"offest" (apply G10 P<n> X Y Z offsets).
+    - phase: pickup
+      lines: |
+        T${tool} ; RRF native select — triggers tfree/tpre/tpost triad
+        ; tpost${tool}: G10 S${temp}, M109 S${temp}, E8 prime, E-8 retract
+
+    # Activate: G10 P<n> offsets applied by RRF (via tpost → offest.g).
+    - phase: activate
+      lines: |
+        ; G10 P${tool} offsets applied by tpost (M98 P"offest")
+
+    # 8 mm dock prime is in tpost; this phase is a no-op for RRF-native flow.
+    # If using declarative rendering, ${purge} = 8 mm dock prime.
+    - phase: purge
+      lines: |
+        ; 8 mm dock prime handled by tpost (G1 Y0 E${purge} F${fast_speed})
+
+    # No wipe — in-place prime/retract on dock line handles ooze.
+    - phase: wipe
+      lines: |
+        ; no wipe — 8 mm prime + 8 mm retract on dock line

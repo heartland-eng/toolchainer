@@ -1,0 +1,184 @@
+# =============================================================================
+# ToolChainer system config — MedusaHC (Irbis3D)
+# 4-tool hotend changer on Klipper with Python controller (medusahc.py)
+# Source: github.com/Irbis3D/MedusaHC (README + macros + SET_FINISH.py)
+# =============================================================================
+#
+# CLASS: Hotend changer (swaps hotend only: heater + thermistor + nozzle;
+#   one shared extruder motor on the carriage). One heater per hotend.
+# PURGE: Per-nozzle prime in mm of filament — 7–8 mm with wipe/draft tower,
+#   14–16 mm without tower. `variable_prime_amount` per tool.
+# WIPE:  Brush/PTFE clean (variable_clean_move=1 → y_brush cleaning pass).
+# TEMP:  START_PRINT heats all used hotends; SET_FINISH.py post-processor
+#   reorders M109→M104 to avoid per-change stalls from Ooze Prevention.
+#
+# DIRECTION: variable_tools_direction = 1 (V-Front, tools dock toward front).
+#   Set to -1 for V-Back (tools dock toward rear); mirror geometry adjusts.
+# =============================================================================
+
+version: 1
+
+metadata:
+  name: "MedusaHC 4-tool (Klipper, hotend changer, V-Front)"
+  description: "Irbis3D MedusaHC hotend changer with brush/PTFE clean"
+  firmware: klipper
+  author: "community config"
+  detect_hints:
+    macros: ["SET", "DROP", "LINE_PURGE", "CLEAN"]
+    tool_count: 4
+
+preamble: |
+  ; === ToolChainer preamble (MedusaHC 4-tool) ===
+  G90 ; absolute positioning
+  M83 ; relative extrusion
+  G92 E0 ; zero extruder
+  ; NOTE: MedusaHC SET_FINISH.py post-processor reorders M109→M104
+  ; to prevent ooze-prevention stalls. Configure in slicer post-processing scripts.
+
+# -----------------------------------------------------------------------------
+# tools: hotend dock slots. One shared extruder; one heater per hotend.
+# `park` = dock position (mm) where the hotend mounts.
+# `offsets` = nozzle offset vs tool 0 (mm), applied via SET_GCODE_OFFSET.
+# `extruder` = Klipper heater object ([extruder], [extruder1], …).
+# MedusaHC tools are X-spaced; y_safe/y_latch/y_prime/y_brush are shared.
+# -----------------------------------------------------------------------------
+tools:
+  - index: 0
+    name: T0
+    extruder: extruder
+    park: { x: 30,   y: 200,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.0 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 1
+    name: T1
+    extruder: extruder1
+    park: { x: 70,   y: 200,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.04 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 2
+    name: T2
+    extruder: extruder2
+    park: { x: 110,  y: 200,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: -0.02 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+  - index: 3
+    name: T3
+    extruder: extruder3
+    park: { x: 150,  y: 200,  z: 0 }
+    offsets: { x: 0.0, y: 0.0, z: 0.03 }
+    min_temp: 0
+    max_temp: 290
+    filament_diameter: 1.75
+
+# -----------------------------------------------------------------------------
+# motion: MedusaHC dock geometry (mm and mm/min).
+# y_safe = Y clear of dock; y_latch = Y for latch engage/disengage;
+# y_prime = Y for prime line; y_brush = Y for brush cleaning.
+# These are shared system-level values; per-tool X positions are in tools[].park.
+# -----------------------------------------------------------------------------
+motion:
+  safe_z: 5             # Z hop before XY dock travel (variable_z_hop equivalent)
+  safe_y: 200            # y_safe — Y clear of dock mechanism
+  fast_speed: 12000      # fast_speed/accel (mm/min)
+  path_speed: 3000       # speed during latch/prime/brush (mm/min)
+
+# -----------------------------------------------------------------------------
+# temperature: MedusaHC has one heater per hotend.
+# `idle` = standby for parked hotends (reduces ooze at shared extruder).
+# `cooldown: true` = M104 S${idle} for the hotend just docked.
+# NOTE: SET_FINISH.py post-processor reorders M109→M104 in the slicer output
+#   so ooze-prevention doesn't stall after every change. If you run SET_FINISH,
+#   `post_change` M109 here is redundant but harmless.
+# -----------------------------------------------------------------------------
+temperature:
+  idle: 150             # standby temp for parked hotends
+  cooldown: true         # emit M104 S${idle} for docked hotend
+  pre_change: |
+    M104 S${temp} T${extruder} ; preheat incoming hotend ${name}
+  post_change: |
+    M109 S${temp} T${extruder} ; wait for incoming ${name} to reach ${temp}C
+
+# -----------------------------------------------------------------------------
+# purge: hotend changer = per-nozzle prime in mm of filament.
+# `default` = 8 mm (with wipe/draft tower). Use 14–16 mm without a tower.
+# Per-pair overrides for dissimilar materials that need more prime.
+# `tower` = prime/wipe tower position (mm); feeds ${wipe_x}/${wipe_y}.
+# -----------------------------------------------------------------------------
+purge:
+  enabled: true
+  method: length         # mm of filament pushed (G1 E${purge})
+  default: 8             # 7–8 mm with tower; 14–16 mm without
+  pairs:
+    - { from: 0, to: 1, amount: 14 }    # more prime for first few changes
+    - { from: "*", to: 3, amount: 12 }  # wildcard: any→T3 needs extra
+  tower: { x: 250, y: 20 }
+
+# -----------------------------------------------------------------------------
+# wipe: MedusaHC brush/PTFE clean (variable_clean_move=1).
+# `brush_x` = linear wipe along X at the brush position (y_brush).
+# `length` = wipe stroke length (mm); `repeats` = number of back-and-forth.
+# -----------------------------------------------------------------------------
+wipe:
+  enabled: true          # MedusaHC uses brush/PTFE clean
+  direction: brush_x     # linear wipe along X at brush position
+  length: 25            # mm per wipe pass
+  speed: 3000          # mm/min
+  repeats: 2           # two passes for thorough cleaning
+
+# -----------------------------------------------------------------------------
+# tool_change: MedusaHC uses `SET T=n` macro to pick up + `DROP` to unload.
+# The Python controller (medusahc.py) handles pickup/drop/feeder/clean/prime/
+# offset/verify. pin_watch.py tracks real-time sensor state.
+# T<n> on Klipper maps to [gcode_macro Tn] which calls SET T=n.
+# -----------------------------------------------------------------------------
+tool_change:
+  detect:
+    t_code: true         # T<n> → [gcode_macro Tn] → SET T=n
+    m6: false
+    comments: []        # could add "; NOZZLE_CHANGE" for OrcaSlicer markers
+
+  initial: select_only
+
+  sequence:
+    # Z hop before docking the outgoing hotend (XY motion follows in dock phase).
+    - phase: pre_park
+      lines: |
+        G1 Z${safe_z} F${fast_speed} ; Z hop before XY dock travel
+
+    # Dock the outgoing hotend: DROP unloads it at the dock position.
+    - phase: dock
+      lines: |
+        G1 X${prev_x} Y${prev_y} F${fast_speed} ; travel to outgoing dock
+        DROP ; unload outgoing hotend ${prev_name}
+
+    # Pick up the incoming hotend at its dock position.
+    - phase: pickup
+      lines: |
+        G1 X${tool_x} Y${tool_y} F${fast_speed} ; travel to incoming dock
+        SET T=${tool} ; pick up incoming hotend ${name}
+
+    # Activate: select tool + apply nozzle offsets.
+    - phase: activate
+      lines: |
+        T${tool} ; select tool ${name}
+        SET_GCODE_OFFSET X=${offset_x} Y=${offset_y} Z=${offset_z} ; apply offsets
+
+    # Prime: per-nozzle filament prime (7–8 mm with tower).
+    - phase: purge
+      lines: |
+        G1 E${purge} F600 ; prime ${purge} mm (per-nozzle)
+
+    # Wipe: brush/PTFE clean at the brush position.
+    - phase: wipe
+      lines: |
+        G1 X${wipe_x} Y${wipe_y} F${fast_speed} ; move to brush position
+        ; brush clean: ${wipe_repeats} passes × ${wipe_length} mm at ${wipe_speed} mm/min
